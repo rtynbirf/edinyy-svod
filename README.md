@@ -1,9 +1,3 @@
-<div align="center">
-
-<a href="https://github.com/rtynbirf/edinyy-svod"><img src="banner.png" width="100%" alt="edinyy-svod — штандарт мастерской в каноне ORNAMENTAL MYTHO-REALISM"></a>
-
-</div>
-
 <!--ФОРЖ:МУЗА:НАЧАЛО-->
 <div align="center">
   <img src="https://cdn.jsdelivr.net/gh/rtynbirf/edinyy-svod@main/repo-muse.svg" width="100%" alt="Муза edinyy-svod: мастерская КУПОЛ БРУНЕЛЛЕСКИ, кузня ПОЛИМАТ, раунд 12 · REVE=РЕВО" />
@@ -14,13 +8,25 @@
 
 <!--ФОРЖ:ПАСПОРТ:НАЧАЛО-->
 <div align="center">
-  <img src="revo-page.svg" width="100%" alt="РЕВО-паспорт страницы edinyy-svod в каноне ORNAMENTAL MYTHO-REALISM: орнаментальная решётка, медальон-миф, строение файлов, лексикон — по фактическому контенту" />
+  <img src="revo-page.svg" width="100%" alt="РЕВО-паспорт страницы edinyy-svod №3 в каноне ORNAMENTAL MYTHO-REALISM: орнаментальная решётка, медальон-миф, строение файлов, лексикон — по фактическому контенту" />
 </div>
 
 | ФАЙЛОВ | ПАПОК | КОММИТОВ | ОБНОВЛЕНО | РЕЛИЗОВ |
 |---:|---:|---:|---|---:|
-| 154 | 15 | 216 | 2026-11-30 | 1 |
+| 154 | 14 | 217 | 2026-11-30 | 1 |
 <!--ФОРЖ:ПАСПОРТ:КОНЕЦ-->
+
+# edinyy-svod
+
+<div align="center">
+
+<a href="https://github.com/rtynbirf/edinyy-svod"><img src="banner.png" width="100%" alt="edinyy-svod — штандарт мастерской в каноне ORNAMENTAL MYTHO-REALISM"></a>
+
+</div>
+
+
+
+
 
 # edinyy-svod
 
