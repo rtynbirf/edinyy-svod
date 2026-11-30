@@ -82,7 +82,7 @@ jobs:
             BEFORE="HEAD^"
             AFTER="HEAD"
           fi
-          del=$(git diff --numstat "$BEFORE" "$AFTER" -- 'КОНСТИТУЦИЯ_ХОЗЯИНА_4.2.md' | awk '{s+=$2} END {print s+0}')
+          del=$(git diff --numstat "$BEFORE" "$AFTER" -- 'КОНСТИТУЦИЯ_ХОЗЯИНА_4.2.md' 'КОНСТИТУЦИЯ_ХОЗЯИНА_4.3.md' | awk '{s+=$2} END {print s+0}')
           echo "удалено строк журнала: ${del}"
           if [ "$del" -ne 0 ]; then
             echo "::error::журнал дома понёс удаления — исправление только новой записью (п. 115)"
