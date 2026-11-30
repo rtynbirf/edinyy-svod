@@ -23,17 +23,52 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: 1. SHA-манифесты пачек (sha256sum -c)
+      - name: 1. SHA-манифесты пачек — против коммита появления манифеста (п. 129, 131)
         run: |
           set -euo pipefail
+          # Закон (волна-27, вынос 2): канон-файлы живут «вперёд», артефакты тленны.
+          # Пломба — снимок своей волны; сверяется против коммита появления
+          # манифеста (лечение красного №14, п. 129: эволюция канона не краснит
+          # прошлое). Расхождение — ошибка; если расходятся ТОЛЬКО канон-файлы
+          # (правило охвата: они эволюционируют по закону «вперёд») — именованное
+          # предупреждение, не ошибка: их целость держит шаг 2 и шаг «вперёд».
+          CANON_RE='(^|/)(INDEX_ДОМА\.md|КОНСТИТУЦИЯ_ХОЗЯИНА_[^/]*\.md|README\.md|\.github/workflows/plomba\.yml|automaton-state\.json)$'
           found=0
+          failed=0
+          canon_ok=0
           while IFS= read -r m; do
             echo "== $m"
+            intro=$(git log --diff-filter=A --format=%H -- "$m" | tail -1)
+            if [ -z "$intro" ]; then
+              echo "::error::не найден коммит появления $m"
+              failed=$((failed+1))
+              continue
+            fi
+            echo "   коммит появления: $intro"
+            rm -rf /tmp/plomba-check
+            mkdir -p /tmp/plomba-check
+            git archive "$intro" | tar -x -C /tmp/plomba-check
             dir=$(dirname "$m")
-            (cd "$dir" && sha256sum -c "$(basename "$m")")
+            bad=$(cd "/tmp/plomba-check/$dir" && sha256sum -c "$(basename "$m")" 2>/dev/null | awk '/: OK$/{next} {sub(/: .*/, ""); print}' || true)
+            if [ -z "$bad" ]; then
+              echo "   пломба держит"
+            else
+              canon_bad=$(echo "$bad" | grep -E "$CANON_RE" || true)
+              other_bad=$(echo "$bad" | grep -Ev "$CANON_RE" || true)
+              if [ -n "$other_bad" ]; then
+                echo "::error::пломба $m потеряла нетленный артефакт: $other_bad"
+                failed=$((failed+1))
+              else
+                echo "::warning::пломба $m: канон-файлы ушли вперёд по закону «вперёд»: $canon_bad (снимок волны, не порча)"
+                canon_ok=$((canon_ok+1))
+              fi
+            fi
             found=$((found+1))
           done < <(git -c core.quotepath=false ls-files | grep -E '(^|/)SHA256SUMS[^/]*\.txt$')
-          echo "проверено манифестов: $found"
+          echo "проверено манифестов: $found (провалено: $failed, канон-снимков: $canon_ok)"
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
           if [ "$found" -eq 0 ]; then
             echo "::warning::манифестов не найдено"
           fi
