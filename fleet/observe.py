@@ -2,12 +2,12 @@
 # -*- coding: utf-8 -*-
 """observe — живые наблюдения флота → символы Σ Автомата Флота.
 
-Читает публичные факты (API / raw), мапит в Σ_obs, применяет δ, пишет ledger.
 Критерий решает. Владелец вне. stdlib-only.
 """
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -21,9 +21,7 @@ STATE = ROOT / "state.json"
 EXPORT = ROOT / "export_fleet_delta.py"
 
 USER = "rtynbirf"
-SWARM_HEALTH = (
-    f"https://raw.githubusercontent.com/{USER}/{USER}/main/swarm_health.json"
-)
+SWARM_HEALTH = f"https://raw.githubusercontent.com/{USER}/{USER}/main/swarm_health.json"
 META_MAP = f"https://raw.githubusercontent.com/{USER}/meta/main/map.json"
 
 
@@ -34,7 +32,7 @@ def utc_now() -> str:
 def http_json(url: str, timeout: float = 20.0):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "fleet-criterion-observe/0.3", "Accept": "application/json"},
+        headers={"User-Agent": "fleet-criterion-observe/0.3.2", "Accept": "application/json"},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -44,10 +42,11 @@ def http_json(url: str, timeout: float = 20.0):
 
 
 def load_law() -> dict:
-    raw = json.loads(LAW_PATH.read_text(encoding="utf-8")) if LAW_PATH.exists() else {}
+    if LAW_PATH.exists():
+        raw = json.loads(LAW_PATH.read_text(encoding="utf-8"))
+    else:
+        raw = {}
     if not raw.get("delta") and EXPORT.exists():
-        import subprocess
-
         subprocess.check_call([sys.executable, str(EXPORT)], cwd=str(ROOT))
         raw = json.loads(LAW_PATH.read_text(encoding="utf-8"))
     return raw
@@ -56,7 +55,7 @@ def load_law() -> dict:
 def load_state(law: dict) -> dict:
     if STATE.exists():
         return json.loads(STATE.read_text(encoding="utf-8"))
-    return {"state": law["q0"], "version": law.get("version", "0.3.0")}
+    return {"state": law["q0"], "version": law.get("version", "0.3.2")}
 
 
 def save_state(st: dict) -> None:
@@ -69,8 +68,7 @@ def append_ledger(obj: dict) -> None:
 
 
 def apply_obs(law: dict, state: str, symbol: str):
-    key = f"{state}|{symbol}"
-    cell = law.get("delta", {}).get(key)
+    cell = law.get("delta", {}).get(f"{state}|{symbol}")
     if cell is None:
         return "PODMENA", "FAIL_CLOSED_UNKNOWN_SYMBOL"
     return cell["next"], cell["verdict"]
@@ -81,93 +79,63 @@ def collect_observations() -> list:
 
     health = http_json(SWARM_HEALTH)
     if health is None:
-        out.append(
-            {
-                "symbol": "DRIFT_DETECTED",
-                "detail": {"reason": "swarm_health_unreachable"},
-                "source": SWARM_HEALTH,
-            }
-        )
+        out.append({"symbol": "DRIFT_DETECTED", "detail": {"reason": "swarm_health_unreachable"}, "source": SWARM_HEALTH})
     else:
         wounds = int((health.get("wounds") or {}).get("count") or 0)
-        out.append(
-            {
-                "symbol": "BADGE_MEASURED",
+        out.append({
+            "symbol": "BADGE_MEASURED",
+            "detail": {
+                "generated_at": health.get("generated_at"),
+                "wounds": wounds,
+                "open_prs": (health.get("open_prs") or {}).get("count"),
+            },
+            "source": SWARM_HEALTH,
+        })
+        if wounds > 0:
+            out.append({
+                "symbol": "PLOMBA_STATE",
                 "detail": {
-                    "generated_at": health.get("generated_at"),
                     "wounds": wounds,
-                    "open_prs": (health.get("open_prs") or {}).get("count"),
+                    "repos": (health.get("wounds") or {}).get("repos"),
                 },
                 "source": SWARM_HEALTH,
-            }
-        )
-        if wounds > 0:
-            # раны флота → PLOMBA_STATE: δ из GHOST/WIRE/LIVE/READY → DEGRADED
-            out.append(
-                {
-                    "symbol": "PLOMBA_STATE",
-                    "detail": {
-                        "wounds": wounds,
-                        "repos": (health.get("wounds") or {}).get("repos"),
-                    },
-                    "source": SWARM_HEALTH,
-                }
-            )
+            })
 
     meta = http_json(META_MAP)
     if meta is None:
-        out.append(
-            {
-                "symbol": "DRIFT_DETECTED",
-                "detail": {"reason": "meta_map_unreachable"},
-                "source": META_MAP,
-            }
-        )
+        out.append({"symbol": "DRIFT_DETECTED", "detail": {"reason": "meta_map_unreachable"}, "source": META_MAP})
     else:
-        out.append(
-            {
-                "symbol": "MANIFEST_HASH",
-                "detail": {
-                    "repos": meta.get("repos"),
-                    "repos_hash": meta.get("repos_hash"),
-                    "generated_at": meta.get("generated_at"),
-                },
-                "source": META_MAP,
-            }
-        )
+        out.append({
+            "symbol": "MANIFEST_HASH",
+            "detail": {
+                "repos": meta.get("repos"),
+                "repos_hash": meta.get("repos_hash"),
+                "generated_at": meta.get("generated_at"),
+            },
+            "source": META_MAP,
+        })
 
-    runs_url = (
-        f"https://api.github.com/repos/{USER}/disciplina-myshleniya/actions/runs"
-        f"?per_page=1&status=completed"
-    )
+    runs_url = f"https://api.github.com/repos/{USER}/disciplina-myshleniya/actions/runs?per_page=1&status=completed"
     runs = http_json(runs_url)
     if isinstance(runs, dict) and runs.get("workflow_runs"):
         last = runs["workflow_runs"][0]
         conclusion = last.get("conclusion")
         if conclusion and conclusion != "success":
-            out.append(
-                {
-                    "symbol": "PLOMBA_STATE",
-                    "detail": {
-                        "repo": "disciplina-myshleniya",
-                        "conclusion": conclusion,
-                        "html_url": last.get("html_url"),
-                        "name": last.get("name"),
-                    },
-                    "source": runs_url,
-                }
-            )
+            out.append({
+                "symbol": "PLOMBA_STATE",
+                "detail": {
+                    "repo": "disciplina-myshleniya",
+                    "conclusion": conclusion,
+                    "html_url": last.get("html_url"),
+                },
+                "source": runs_url,
+            })
         else:
-            out.append(
-                {
-                    "symbol": "CI_RESULT",
-                    "detail": {
-                        "repo": "disciplina-myshleniya",
-                        "conclusion": conclusion or "unknown",
-                    },
-                    "source": runs_url,
-                }
-            )
+            out.append({
+                "symbol": "CI_RESULT",
+                "detail": {"repo": "disciplina-myshleniya", "conclusion": conclusion or "unknown"},
+                "source": runs_url,
+            })
 
     return out
 
@@ -176,10 +144,8 @@ def run_observe(dry: bool = False) -> dict:
     law = load_law()
     st = load_state(law)
     q = st["state"]
-    observations = collect_observations()
     applied = []
-
-    for obs in observations:
+    for obs in collect_observations():
         symbol = obs["symbol"]
         nxt, verdict = apply_obs(law, q, symbol)
         entry = {
@@ -197,29 +163,16 @@ def run_observe(dry: bool = False) -> dict:
         q = nxt
         if not dry:
             append_ledger(entry)
-
     st["state"] = q
-    st["version"] = law.get("version", st.get("version"))
     st["last_observe"] = utc_now()
     if not dry:
         save_state(st)
-        append_ledger(
-            {
-                "ts": utc_now(),
-                "event": "OBSERVE_CYCLE",
-                "count": len(applied),
-                "state": q,
-                "actor": "criterion",
-            }
-        )
-
+        append_ledger({"ts": utc_now(), "event": "OBSERVE_CYCLE", "count": len(applied), "state": q, "actor": "criterion"})
     return {"state": q, "observations": applied, "dry": dry}
 
 
 def main(argv: list[str]) -> int:
-    dry = "--dry" in argv
-    result = run_observe(dry=dry)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(run_observe(dry="--dry" in argv), ensure_ascii=False, indent=2))
     return 0
 
 
