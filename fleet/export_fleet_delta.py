@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""export_fleet_delta — полная матрица δ Автомата Флота (112 клеток).
+"""export_fleet_delta — полная матрица δ Автомата Флота.
 
-Запускать из fleet/: python3 export_fleet_delta.py
-Пишет fleet_automaton_delta.json. stdlib-only.
+v0.4: +DM_PODMENA в наблюдениях (сопряжение с ДМ-автоматом).
+120 клеток = 8 states × (6 ops + 9 obs). Дыр 0.
 Критерий решает. Владелец вне.
 """
 from __future__ import annotations
@@ -25,6 +25,7 @@ OBS = [
     "KEY_STATE",
     "PLOMBA_STATE",
     "DEPENDABOT_STATE",
+    "DM_PODMENA",
 ]
 ALLOWED = {
     "GHOST": ["MEASURE", "RECONCILE"],
@@ -77,6 +78,8 @@ def op_cell(q: str, op: str) -> dict:
 
 
 def obs_cell(q: str, o: str) -> dict:
+    if o == "DM_PODMENA":
+        return {"next": "PODMENA", "verdict": "НАБЛЮДЕНИЕ_DM_PODMENA"}
     if o == "DRIFT_DETECTED" and q not in ("RECONCILE", "PODMENA", "SEALED"):
         return {"next": "RECONCILE", "verdict": "НАБЛЮДЕНИЕ_ОБЯЗАТЕЛЬНЫЙ_RECONCILE"}
     if o == "PLOMBA_STATE" and q not in ("DEGRADED", "RECONCILE", "PODMENA", "SEALED"):
@@ -97,9 +100,10 @@ def build() -> dict:
             delta[f"{q}|{op}"] = op_cell(q, op)
         for o in OBS:
             delta[f"{q}|{o}"] = obs_cell(q, o)
-    assert len(delta) == 112, len(delta)
+    expected = len(Q) * (len(OPS) + len(OBS))
+    assert len(delta) == expected, (len(delta), expected)
     return {
-        "version": "0.2.0",
+        "version": "0.4.0",
         "name": "Fleet Automaton F",
         "principle": "table_is_law",
         "holes": 0,
@@ -118,24 +122,28 @@ def build() -> dict:
             "ЗАПРЕТ_ИГНОР_DRIFT": "DRIFT_DETECTED without entering RECONCILE",
             "ЗАПРЕТ_ИГНОР_PLOMBA": "PLOMBA_STATE=FAIL without DEGRADE or RECONCILE",
             "ЗАПРЕТ_ИГНОР_KEY": "KEY_STATE=DEAD without DEGRADE or RECONCILE",
+            "ЗАПРЕТ_ИГНОР_DM_PODMENA": "DM verdict ПОДМЕНА without PODMENA freeze",
         },
         "coupling": {
-            "dm_automaton": "dm/automaton_delta.json",
+            "dm_automaton": "dm/automaton_delta.json + dm/state.json",
+            "dm_podmena": "DM state ПОДМЕНА → observation DM_PODMENA → F.PODMENA",
             "noosetka": "world state = projection of F head; house = worst live stage",
             "witness": "append-only ledger; head = fold(events)",
+            "key_state": "fail-closed probe; no secret material in ledger",
         },
         "delta_summary": {
-            "cells_total": 112,
-            "ops_per_state": 6,
-            "obs_per_state": 8,
-            "note": "Full matrix from export_fleet_delta.py; unknown symbol => PODMENA",
+            "cells_total": expected,
+            "ops_per_state": len(OPS),
+            "obs_per_state": len(OBS),
+            "note": "Full matrix; unknown symbol => PODMENA",
         },
         "invariants": [
-            "totality_112_cells_zero_holes",
+            "totality_zero_holes",
             "every_prohibition_named",
             "determinism",
             "head_reproducible_from_ledger",
             "owner_cannot_bypass_delta",
+            "dm_coupling_named",
         ],
         "delta": delta,
     }
@@ -144,7 +152,7 @@ def build() -> dict:
 def main() -> None:
     law = build()
     OUT.write_text(json.dumps(law, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"wrote {OUT} cells={len(law['delta'])} holes=0")
+    print(f"wrote {OUT} cells={len(law['delta'])} holes=0 version={law['version']}")
 
 
 if __name__ == "__main__":
