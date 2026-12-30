@@ -2,11 +2,13 @@
 # -*- coding: utf-8 -*-
 """observe — живые наблюдения флота → символы Σ Автомата Флота.
 
+v0.4: ДМ-state → DM_PODMENA / DRIFT; KEY_STATE fail-closed (без раскрытия секрета).
 Критерий решает. Владелец вне. stdlib-only.
 """
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import urllib.error
@@ -15,30 +17,35 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent
 LAW_PATH = ROOT / "fleet_automaton_delta.json"
 LEDGER = ROOT / "ledger.jsonl"
 STATE = ROOT / "state.json"
 EXPORT = ROOT / "export_fleet_delta.py"
+DM_STATE_LOCAL = REPO / "dm" / "state.json"
 
 USER = "rtynbirf"
 SWARM_HEALTH = f"https://raw.githubusercontent.com/{USER}/{USER}/main/swarm_health.json"
 META_MAP = f"https://raw.githubusercontent.com/{USER}/meta/main/map.json"
+DM_STATE_URL = f"https://raw.githubusercontent.com/{USER}/edinyy-svod/main/dm/state.json"
 
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def http_json(url: str, timeout: float = 20.0):
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "fleet-criterion-observe/0.3.2", "Accept": "application/json"},
-    )
+def http_json(url: str, timeout: float = 20.0, token: str | None = None):
+    headers = {"User-Agent": "fleet-criterion-observe/0.4", "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError):
-        return None
+            return json.loads(resp.read().decode("utf-8")), getattr(resp, "status", 200)
+    except urllib.error.HTTPError as e:
+        return None, e.code
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return None, 0
 
 
 def load_law() -> dict:
@@ -55,7 +62,7 @@ def load_law() -> dict:
 def load_state(law: dict) -> dict:
     if STATE.exists():
         return json.loads(STATE.read_text(encoding="utf-8"))
-    return {"state": law["q0"], "version": law.get("version", "0.3.2")}
+    return {"state": law["q0"], "version": law.get("version", "0.4.0")}
 
 
 def save_state(st: dict) -> None:
@@ -74,12 +81,49 @@ def apply_obs(law: dict, state: str, symbol: str):
     return cell["next"], cell["verdict"]
 
 
+def read_dm_state() -> dict | None:
+    if DM_STATE_LOCAL.exists():
+        try:
+            return json.loads(DM_STATE_LOCAL.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
+    data, code = http_json(DM_STATE_URL)
+    if code == 200 and isinstance(data, dict):
+        return data
+    return None
+
+
+def probe_key_state() -> dict | None:
+    """Fail-closed: факт живости auth-пробы. Секретный материал не читается и не пишется."""
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if not token:
+        # нет токена в среде → не утверждаем DEAD (локальный прогон без секрета)
+        return {
+            "symbol": "WITNESS_APPENDED",
+            "detail": {"key_probe": "skipped_no_token_in_env", "policy": "fail_closed_no_disclosure"},
+            "source": "env",
+        }
+    data, code = http_json("https://api.github.com/user", token=token)
+    if code == 200 and isinstance(data, dict):
+        # только факт: login присутствует, без токена
+        return {
+            "symbol": "BADGE_MEASURED",
+            "detail": {"key_probe": "alive", "login_present": bool(data.get("login"))},
+            "source": "api.github.com/user",
+        }
+    return {
+        "symbol": "KEY_STATE",
+        "detail": {"key_probe": "dead_or_denied", "http": code, "policy": "fail_closed_no_disclosure"},
+        "source": "api.github.com/user",
+    }
+
+
 def collect_observations() -> list:
     out = []
 
-    health = http_json(SWARM_HEALTH)
+    health, code = http_json(SWARM_HEALTH)
     if health is None:
-        out.append({"symbol": "DRIFT_DETECTED", "detail": {"reason": "swarm_health_unreachable"}, "source": SWARM_HEALTH})
+        out.append({"symbol": "DRIFT_DETECTED", "detail": {"reason": "swarm_health_unreachable", "http": code}, "source": SWARM_HEALTH})
     else:
         wounds = int((health.get("wounds") or {}).get("count") or 0)
         out.append({
@@ -94,16 +138,13 @@ def collect_observations() -> list:
         if wounds > 0:
             out.append({
                 "symbol": "PLOMBA_STATE",
-                "detail": {
-                    "wounds": wounds,
-                    "repos": (health.get("wounds") or {}).get("repos"),
-                },
+                "detail": {"wounds": wounds, "repos": (health.get("wounds") or {}).get("repos")},
                 "source": SWARM_HEALTH,
             })
 
-    meta = http_json(META_MAP)
+    meta, code = http_json(META_MAP)
     if meta is None:
-        out.append({"symbol": "DRIFT_DETECTED", "detail": {"reason": "meta_map_unreachable"}, "source": META_MAP})
+        out.append({"symbol": "DRIFT_DETECTED", "detail": {"reason": "meta_map_unreachable", "http": code}, "source": META_MAP})
     else:
         out.append({
             "symbol": "MANIFEST_HASH",
@@ -116,18 +157,14 @@ def collect_observations() -> list:
         })
 
     runs_url = f"https://api.github.com/repos/{USER}/disciplina-myshleniya/actions/runs?per_page=1&status=completed"
-    runs = http_json(runs_url)
+    runs, _ = http_json(runs_url)
     if isinstance(runs, dict) and runs.get("workflow_runs"):
         last = runs["workflow_runs"][0]
         conclusion = last.get("conclusion")
         if conclusion and conclusion != "success":
             out.append({
                 "symbol": "PLOMBA_STATE",
-                "detail": {
-                    "repo": "disciplina-myshleniya",
-                    "conclusion": conclusion,
-                    "html_url": last.get("html_url"),
-                },
+                "detail": {"repo": "disciplina-myshleniya", "conclusion": conclusion, "html_url": last.get("html_url")},
                 "source": runs_url,
             })
         else:
@@ -136,6 +173,42 @@ def collect_observations() -> list:
                 "detail": {"repo": "disciplina-myshleniya", "conclusion": conclusion or "unknown"},
                 "source": runs_url,
             })
+
+    # --- сопряжение с ДМ ---
+    dm = read_dm_state()
+    if dm is None:
+        out.append({"symbol": "DRIFT_DETECTED", "detail": {"reason": "dm_state_unreachable"}, "source": str(DM_STATE_LOCAL)})
+    else:
+        dm_state = dm.get("state")
+        chain_ok = (dm.get("chain") or {}).get("ok", True)
+        gaps = dm.get("open_gaps") or []
+        out.append({
+            "symbol": "WITNESS_APPENDED",
+            "detail": {
+                "dm_state": dm_state,
+                "chain_ok": chain_ok,
+                "chain_n": (dm.get("chain") or {}).get("n"),
+                "open_gaps": gaps,
+            },
+            "source": "dm/state.json",
+        })
+        if dm_state == "ПОДМЕНА":
+            out.append({
+                "symbol": "DM_PODMENA",
+                "detail": {"dm_state": dm_state, "chain_ok": chain_ok},
+                "source": "dm/state.json",
+            })
+        elif not chain_ok or gaps:
+            out.append({
+                "symbol": "DRIFT_DETECTED",
+                "detail": {"dm_state": dm_state, "chain_ok": chain_ok, "open_gaps": gaps},
+                "source": "dm/state.json",
+            })
+
+    # --- KEY_STATE fail-closed ---
+    key_obs = probe_key_state()
+    if key_obs:
+        out.append(key_obs)
 
     return out
 
@@ -164,6 +237,7 @@ def run_observe(dry: bool = False) -> dict:
         if not dry:
             append_ledger(entry)
     st["state"] = q
+    st["version"] = law.get("version", st.get("version"))
     st["last_observe"] = utc_now()
     if not dry:
         save_state(st)
