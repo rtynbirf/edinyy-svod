@@ -1,0 +1,37 @@
+name: fleet-criterion
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  criterion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: export delta + table_report + observe
+        working-directory: fleet
+        run: |
+          python3 export_fleet_delta.py
+          python3 table_report.py
+          python3 observe.py
+          python3 fold.py
+
+      - name: commit head if changed
+        run: |
+          git config user.name "fleet-criterion[bot]"
+          git config user.email "119601232+rtynbirf@users.noreply.github.com"
+          git add fleet/fleet_automaton_delta.json fleet/state.json fleet/ledger.jsonl || true
+          if git diff --staged --quiet; then
+            echo "no criterion head change"
+          else
+            git commit -m "FLEET-CRITERION: observe cycle head update REVE=РЕВО"
+            git push
+          fi
