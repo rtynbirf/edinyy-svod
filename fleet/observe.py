@@ -31,7 +31,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def http_json(url: str, timeout: float = 20.0) -> dict | list | None:
+def http_json(url: str, timeout: float = 20.0):
     req = urllib.request.Request(
         url,
         headers={"User-Agent": "fleet-criterion-observe/0.3", "Accept": "application/json"},
@@ -44,12 +44,13 @@ def http_json(url: str, timeout: float = 20.0) -> dict | list | None:
 
 
 def load_law() -> dict:
-    if not LAW_PATH.exists() or not (json.loads(LAW_PATH.read_text(encoding="utf-8")).get("delta")):
-        if EXPORT.exists():
-            import subprocess
+    raw = json.loads(LAW_PATH.read_text(encoding="utf-8")) if LAW_PATH.exists() else {}
+    if not raw.get("delta") and EXPORT.exists():
+        import subprocess
 
-            subprocess.check_call([sys.executable, str(EXPORT)], cwd=str(ROOT))
-    return json.loads(LAW_PATH.read_text(encoding="utf-8"))
+        subprocess.check_call([sys.executable, str(EXPORT)], cwd=str(ROOT))
+        raw = json.loads(LAW_PATH.read_text(encoding="utf-8"))
+    return raw
 
 
 def load_state(law: dict) -> dict:
@@ -67,7 +68,7 @@ def append_ledger(obj: dict) -> None:
         f.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
 
-def apply_obs(law: dict, state: str, symbol: str) -> tuple[str, str]:
+def apply_obs(law: dict, state: str, symbol: str):
     key = f"{state}|{symbol}"
     cell = law.get("delta", {}).get(key)
     if cell is None:
@@ -75,9 +76,8 @@ def apply_obs(law: dict, state: str, symbol: str) -> tuple[str, str]:
     return cell["next"], cell["verdict"]
 
 
-def collect_observations() -> list[dict]:
-    """Факты → список {symbol, detail, source}."""
-    out: list[dict] = []
+def collect_observations() -> list:
+    out = []
 
     health = http_json(SWARM_HEALTH)
     if health is None:
@@ -89,18 +89,7 @@ def collect_observations() -> list[dict]:
             }
         )
     else:
-        wounds = (health.get("wounds") or {}).get("count", 0)
-        if wounds and int(wounds) > 0:
-            out.append(
-                {
-                    "symbol": "CI_RESULT",
-                    "detail": {
-                        "wounds": wounds,
-                        "repos": (health.get("wounds") or {}).get("repos"),
-                    },
-                    "source": SWARM_HEALTH,
-                }
-            )
+        wounds = int((health.get("wounds") or {}).get("count") or 0)
         out.append(
             {
                 "symbol": "BADGE_MEASURED",
@@ -112,6 +101,18 @@ def collect_observations() -> list[dict]:
                 "source": SWARM_HEALTH,
             }
         )
+        if wounds > 0:
+            # раны флота → PLOMBA_STATE: δ из GHOST/WIRE/LIVE/READY → DEGRADED
+            out.append(
+                {
+                    "symbol": "PLOMBA_STATE",
+                    "detail": {
+                        "wounds": wounds,
+                        "repos": (health.get("wounds") or {}).get("repos"),
+                    },
+                    "source": SWARM_HEALTH,
+                }
+            )
 
     meta = http_json(META_MAP)
     if meta is None:
@@ -135,7 +136,6 @@ def collect_observations() -> list[dict]:
             }
         )
 
-    # Public Actions sample: disciplina-myshleniya (plomba historically red)
     runs_url = (
         f"https://api.github.com/repos/{USER}/disciplina-myshleniya/actions/runs"
         f"?per_page=1&status=completed"
@@ -194,7 +194,6 @@ def run_observe(dry: bool = False) -> dict:
             "actor": "criterion",
         }
         applied.append(entry)
-        # observation may move head per delta
         q = nxt
         if not dry:
             append_ledger(entry)
@@ -208,7 +207,6 @@ def run_observe(dry: bool = False) -> dict:
             {
                 "ts": utc_now(),
                 "event": "OBSERVE_CYCLE",
-                "symbol": "BADGE_MEASURED",
                 "count": len(applied),
                 "state": q,
                 "actor": "criterion",
