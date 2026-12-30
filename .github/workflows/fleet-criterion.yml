@@ -16,14 +16,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: export + table_report + observe + fold + vf
+      - name: criterion cycle
         working-directory: fleet
         run: |
           python3 export_fleet_delta.py
           python3 table_report.py
-          python3 observe.py
+          python3 cycle.py
           python3 fold.py
-          python3 vf.py
 
       - name: commit head if changed
         run: |
@@ -33,6 +32,6 @@ jobs:
           if git diff --staged --quiet; then
             echo "no criterion head change"
           else
-            git commit -m "FLEET-CRITERION: observe+vf cycle head update REVE=РЕВО"
+            git commit -m "FLEET-CRITERION: cycle head update REVE=РЕВО"
             git push
           fi
