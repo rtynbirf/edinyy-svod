@@ -1,4 +1,5 @@
 {
-  "state": "GHOST",
-  "version": "0.2.0"
+  "state": "RECONCILE",
+  "version": "0.4.0",
+  "last_observe": "2026-12-31T06:34:37Z"
 }

@@ -1,0 +1,45 @@
+{
+  "ts": "2026-12-31T06:34:38Z",
+  "schema": "fleet-projection/1",
+  "principle": "table_is_law",
+  "owner_outside": true,
+  "fleet_state": "RECONCILE",
+  "house": "RECONCILE",
+  "house_rank": 2,
+  "vf_all_green": false,
+  "verification_functions": [
+    {
+      "id": "VF_TABLE",
+      "ok": true,
+      "reason": "PASS"
+    },
+    {
+      "id": "VF_DELTA",
+      "ok": true,
+      "reason": "cells=120 expected=120"
+    },
+    {
+      "id": "VF_HEAD",
+      "ok": true,
+      "reason": "state=RECONCILE"
+    },
+    {
+      "id": "VF_NOO",
+      "ok": false,
+      "reason": "declared=READY head=RECONCILE DRIFT",
+      "declared": "READY",
+      "head": "RECONCILE",
+      "drift": true
+    }
+  ],
+  "noosetka": {
+    "projection": "fleet head is declared organism stage",
+    "house_rule": "house = F.head (worst live at account level)",
+    "accept_world": false
+  },
+  "coupling": {
+    "dm": "dm/state.json → observe",
+    "witness": "ledger.jsonl → fold",
+    "meta": "map.json → MANIFEST_HASH"
+  }
+}
